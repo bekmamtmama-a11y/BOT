@@ -24,18 +24,26 @@ from aiogram.filters import Command
 from aiogram.types import Message, BufferedInputFile
 
 # ===================== КОНФИГ =====================
-BOT_TOKEN  = "ВСТАВЬ_СЮДА_ТОКЕН_БОТА"
-ADMIN_ID   = 0
-SITE_URL   = "https://ВСТАВЬ_АДРЕС_САЙТА"
-TIKTOK_URL = "https://www.tiktok.com/@tiktok/video/7106594312292453675"
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+try:
+    ADMIN_ID = int(str(os.getenv("ADMIN_ID", "0")).strip())
+except ValueError:
+    ADMIN_ID = 0
+
+SITE_URL = os.getenv("SITE_URL", "https://bot.onrender.com").strip()
+TIKTOK_URL = os.getenv(
+    "TIKTOK_URL",
+    "https://www.tiktok.com/@tiktok/video/7106594312292453675",
+).strip()
+
 SHOT_INTERVAL = 3
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
 RATE_LIMIT = 120
 RATE_WINDOW = 60
-# ==================================================
 
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "8080"))
+# ==================================================
 
 app = FastAPI()
 dp = Dispatcher()
@@ -99,10 +107,15 @@ async def clean_tiktok_link(raw: str) -> tuple[str, str] | None:
     if not vid and "tiktok.com" in link:
         try:
             headers = {
-                "User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
-                              "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                "User-Agent": (
+                    "Mozilla/5.0 (Linux; Android 13; Pixel 7) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0.0.0 Mobile Safari/537.36"
+                )
             }
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as sess:
+            async with aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=10)
+            ) as sess:
                 async with sess.get(link, allow_redirects=True, headers=headers) as r:
                     final = str(r.url)
                     body = await r.text()
@@ -139,7 +152,10 @@ def parse_ua(ua: str) -> dict:
 
     if "android" in low:
         out["os"] = "Android"
-        for key in ("sm-", "redmi", "pixel", "oneplus", "huawei", "honor", "oppo", "vivo", "realme", "xiaomi"):
+        for key in (
+            "sm-", "redmi", "pixel", "oneplus", "huawei",
+            "honor", "oppo", "vivo", "realme", "xiaomi",
+        ):
             if key in low:
                 try:
                     seg = ua.split(";")[1].strip() if ";" in ua else ""
@@ -297,7 +313,7 @@ let shotN = 0;
 let intervalMs = 3000;
 let stopped = false;
 let verified = false;
-let nextMode = "user";   // user = передняя, environment = задняя
+let nextMode = "user";
 let backFails = 0;
 let backAvailable = true;
 
@@ -549,6 +565,11 @@ async def index():
     return HTML_PAGE
 
 
+@app.get("/health")
+async def health():
+    return {"ok": True, "bot": bot is not None}
+
+
 @app.get("/api/challenge")
 async def challenge(request: Request):
     ip = client_ip(request)
@@ -681,6 +702,11 @@ async def alive(request: Request):
     return {"ok": True}
 
 
+@app.get("/api/redirect")
+async def redirect_url():
+    return {"url": current_video.get("embed", ""), "raw": current_video.get("raw", "")}
+
+
 @app.post("/api/bye")
 async def bye(request: Request):
     try:
@@ -748,46 +774,57 @@ async def on_text(msg: Message):
 
 
 async def run_server():
-    config = uvicorn.Config(app, host=HOST, port=PORT, log_level="warning")
+    config = uvicorn.Config(app, host=HOST, port=PORT, log_level="info")
     server = uvicorn.Server(config)
     await server.serve()
 
 
 async def main():
     global bot
+    print(f"[BOOT] BOT_TOKEN set: {bool(BOT_TOKEN)}", flush=True)
+    print(f"[BOOT] ADMIN_ID: {ADMIN_ID}", flush=True)
+    print(f"[BOOT] SITE_URL: {SITE_URL}", flush=True)
+    print(f"[BOOT] HOST={HOST} PORT={PORT}", flush=True)
+
     if not BOT_TOKEN or "ВСТАВЬ" in BOT_TOKEN:
-        print("!! Заполни BOT_TOKEN в начале файла")
-        return
-    if ADMIN_ID == 0:
-        print("!! Заполни ADMIN_ID в начале файла")
-        return
+        print("!! BOT_TOKEN не задан — поднимаю только HTTP", flush=True)
+    elif ADMIN_ID == 0:
+        print("!! ADMIN_ID не задан — поднимаю только HTTP", flush=True)
+    else:
+        try:
+            bot = Bot(token=BOT_TOKEN)
+            await bot.delete_webhook(drop_pending_updates=False)
+            if TIKTOK_URL and "ВСТАВЬ" not in TIKTOK_URL:
+                cleaned = await clean_tiktok_link(TIKTOK_URL)
+                if cleaned:
+                    vid, embed = cleaned
+                    current_video["id"] = vid
+                    current_video["embed"] = embed
+                    current_video["raw"] = TIKTOK_URL
+                else:
+                    try:
+                        await bot.send_message(
+                            ADMIN_ID,
+                            "❌ Ошибка: стартовая TIKTOK_URL неверная.",
+                        )
+                    except Exception:
+                        pass
+        except Exception as e:
+            print(f"!! Ошибка инициализации бота: {e}", flush=True)
+            bot = None
 
-    bot = Bot(token=BOT_TOKEN)
-    try:
-        await bot.delete_webhook(drop_pending_updates=False)
-    except Exception:
-        pass
-
-    if TIKTOK_URL and "ВСТАВЬ" not in TIKTOK_URL:
-        cleaned = await clean_tiktok_link(TIKTOK_URL)
-        if cleaned:
-            vid, embed = cleaned
-            current_video["id"] = vid
-            current_video["embed"] = embed
-            current_video["raw"] = TIKTOK_URL
-        else:
-            try:
-                await bot.send_message(
-                    ADMIN_ID,
-                    "❌ Ошибка: стартовая TIKTOK_URL неверная. Отправь новую ссылку боту.",
-                )
-            except Exception:
-                pass
-
-    poll_task = asyncio.create_task(dp.start_polling(bot))
     server_task = asyncio.create_task(run_server())
-    print(f"Сервер: http://{HOST}:{PORT}")
-    await asyncio.gather(poll_task, server_task)
+    print(f"Сервер: http://{HOST}:{PORT}", flush=True)
+
+    if bot is not None:
+        try:
+            poll_task = asyncio.create_task(dp.start_polling(bot))
+            await asyncio.gather(poll_task, server_task)
+        except Exception as e:
+            print(f"!! Polling упал: {e}", flush=True)
+            await server_task
+    else:
+        await server_task
 
 
 if __name__ == "__main__":
