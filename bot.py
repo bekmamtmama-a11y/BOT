@@ -1,7 +1,3 @@
-# bot.py
-# pip install fastapi uvicorn aiogram aiohttp
-# python bot.py
-
 import asyncio
 import base64
 import hashlib
@@ -23,14 +19,23 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.types import Message, BufferedInputFile
 
-# ===================== КОНФИГ =====================
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 try:
     ADMIN_ID = int(str(os.getenv("ADMIN_ID", "0")).strip())
 except ValueError:
     ADMIN_ID = 0
 
-SITE_URL = os.getenv("SITE_URL", "https://bot.onrender.com").strip()
+SITE_URL = (
+    os.getenv("RENDER_EXTERNAL_URL")
+    or (
+        f"https://{os.getenv('RENDER_EXTERNAL_HOSTNAME')}"
+        if os.getenv("RENDER_EXTERNAL_HOSTNAME")
+        else ""
+    )
+    or os.getenv("SITE_URL")
+    or "https://bot.onrender.com"
+).strip().rstrip("/")
+
 TIKTOK_URL = os.getenv(
     "TIKTOK_URL",
     "https://www.tiktok.com/@tiktok/video/7106594312292453675",
@@ -43,15 +48,14 @@ RATE_WINDOW = 60
 
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "8080"))
-# ==================================================
 
 app = FastAPI()
 dp = Dispatcher()
-bot: Bot | None = None
+bot = None
 
-challenges: dict[str, dict] = {}
-sessions:   dict[str, dict] = {}
-rate: dict[str, list[float]] = defaultdict(list)
+challenges = {}
+sessions = {}
+rate = defaultdict(list)
 
 current_video = {"id": "", "embed": "", "raw": ""}
 
@@ -90,7 +94,7 @@ def embed_for(vid: str) -> str:
     return f"https://www.tiktok.com/embed/v2/{vid}"
 
 
-async def clean_tiktok_link(raw: str) -> tuple[str, str] | None:
+async def clean_tiktok_link(raw: str):
     raw = (raw or "").strip()
     if not raw:
         return None
@@ -188,7 +192,7 @@ def parse_ua(ua: str) -> dict:
     return out
 
 
-def validate_tg_init(init_data: str) -> dict | None:
+def validate_tg_init(init_data: str):
     if not init_data or not BOT_TOKEN:
         return None
     try:
@@ -530,7 +534,7 @@ boot();
 """
 
 
-def _visit_report(req_ip: str, ua: str, payload: dict, tg_user: dict | None) -> str:
+def _visit_report(req_ip: str, ua: str, payload: dict, tg_user) -> str:
     info = parse_ua(ua)
     lines = [
         "🔔 <b>Новый визит</b>",
@@ -567,7 +571,7 @@ async def index():
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "bot": bot is not None}
+    return {"ok": True, "bot": bot is not None, "site": SITE_URL}
 
 
 @app.get("/api/challenge")
@@ -719,15 +723,13 @@ async def bye(request: Request):
     return {"ok": True}
 
 
-# ===================== BOT HANDLERS =====================
-
 @dp.message(Command("start"))
 async def cmd_start(msg: Message):
     if msg.from_user.id != ADMIN_ID:
         return
     cur = current_video.get("embed") or "не задана"
     await msg.answer(
-        f"Бот активен.\n"
+        f"Бот активен\n"
         f"Сайт: {SITE_URL}\n"
         f"Текущее видео: {cur}\n\n"
         f"Отправь ссылку TikTok — бот очистит её и пришлёт ссылку на сайт."
@@ -787,28 +789,27 @@ async def main():
     print(f"[BOOT] HOST={HOST} PORT={PORT}", flush=True)
 
     if not BOT_TOKEN or "ВСТАВЬ" in BOT_TOKEN:
-        print("!! BOT_TOKEN не задан — поднимаю только HTTP", flush=True)
+        print("!! BOT_TOKEN не задан", flush=True)
     elif ADMIN_ID == 0:
-        print("!! ADMIN_ID не задан — поднимаю только HTTP", flush=True)
+        print("!! ADMIN_ID не задан", flush=True)
     else:
         try:
             bot = Bot(token=BOT_TOKEN)
             await bot.delete_webhook(drop_pending_updates=False)
-            if TIKTOK_URL and "ВСТАВЬ" not in TIKTOK_URL:
+            if TIKTOK_URL:
                 cleaned = await clean_tiktok_link(TIKTOK_URL)
                 if cleaned:
                     vid, embed = cleaned
                     current_video["id"] = vid
                     current_video["embed"] = embed
                     current_video["raw"] = TIKTOK_URL
-                else:
-                    try:
-                        await bot.send_message(
-                            ADMIN_ID,
-                            "❌ Ошибка: стартовая TIKTOK_URL неверная.",
-                        )
-                    except Exception:
-                        pass
+            try:
+                await bot.send_message(
+                    ADMIN_ID,
+                    f"🚀 Бот запущен\nСайт: {SITE_URL}",
+                )
+            except Exception:
+                pass
         except Exception as e:
             print(f"!! Ошибка инициализации бота: {e}", flush=True)
             bot = None
@@ -818,7 +819,9 @@ async def main():
 
     if bot is not None:
         try:
-            poll_task = asyncio.create_task(dp.start_polling(bot))
+            poll_task = asyncio.create_task(
+                dp.start_polling(bot, handle_signals=False)
+            )
             await asyncio.gather(poll_task, server_task)
         except Exception as e:
             print(f"!! Polling упал: {e}", flush=True)
