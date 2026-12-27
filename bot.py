@@ -1444,7 +1444,7 @@ def run_bot():
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        loop.run_until_complete(dp.start_polling(bot))
+        loop.run_until_complete(dp.start_polling(bot, handle_signals=False))
     finally:
         try:
             loop.run_until_complete(bot.session.close())
