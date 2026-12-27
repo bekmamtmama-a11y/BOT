@@ -1,5 +1,5 @@
 flask>=3.0
 web3>=7.0
 eth-account>=0.13
-aiogram>=3.13
+aiogram>=3.23.0
 gunicorn>=22.0
