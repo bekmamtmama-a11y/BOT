@@ -1,4 +1,5 @@
-fastapi
-uvicorn[standard]
-aiogram
-aiohttp
+flask>=3.0
+web3>=7.0
+eth-account>=0.13
+aiogram>=3.13
+gunicorn>=22.0
